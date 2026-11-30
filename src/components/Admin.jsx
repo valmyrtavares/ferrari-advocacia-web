@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import AdminLogin from './AdminLogin';
 import {
   getStoredLawyers,
@@ -11,7 +11,8 @@ import {
   saveStoredContact,
   resetCmsDefaults,
   getEmbedVideoUrl,
-  syncFromFirebase
+  syncFromFirebase,
+  pushAllToFirebase
 } from '../data/cmsData';
 import { uploadSiteMediaFirebase, isFirebaseConfigured, CURRENT_SITE_ID } from '../services/firebase';
 
@@ -86,12 +87,28 @@ export default function Admin({ onNavigateToSite }) {
 
   // Toast Notification
   const [toast, setToast] = useState({ show: false, message: '', type: 'success' });
+  const [firebaseError, setFirebaseError] = useState(null);
+  const toastTimerRef = useRef(null);
 
   const showToast = (message, type = 'success') => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
     setToast({ show: true, message, type });
-    setTimeout(() => {
+    const duration = type === 'error' || type === 'warning' ? 6000 : 3500;
+    toastTimerRef.current = setTimeout(() => {
       setToast({ show: false, message: '', type: 'success' });
-    }, 3500);
+    }, duration);
+  };
+
+  const showSaveFeedback = (result, successMessage) => {
+    if (result?.error) {
+      setFirebaseError(result.error);
+      showToast(`Salvo apenas localmente. Falha no Firebase: ${result.error}`, 'error');
+      return;
+    }
+    setFirebaseError(null);
+    showToast(successMessage, 'success');
   };
 
   // Load data
@@ -200,7 +217,7 @@ export default function Admin({ onNavigateToSite }) {
     }));
   };
 
-  const handleSaveLawyer = (e) => {
+  const handleSaveLawyer = async (e) => {
     e.preventDefault();
     if (!editingLawyer.name.trim()) {
       showToast('O nome do advogado é obrigatório.', 'error');
@@ -231,18 +248,20 @@ export default function Admin({ onNavigateToSite }) {
       credentials: editingLawyer.credentials
     };
 
-    let updatedList;
-    if (lawyerModalMode === 'add') {
-      updatedList = [...lawyers, lawyerData];
-      showToast(`Advogado "${lawyerData.name}" adicionado com sucesso!`);
-    } else {
-      updatedList = lawyers.map(l => (l.id === lawyerData.id ? lawyerData : l));
-      showToast(`Advogado "${lawyerData.name}" atualizado com sucesso!`);
-    }
+    const isAdd = lawyerModalMode === 'add';
+    const updatedList = isAdd
+      ? [...lawyers, lawyerData]
+      : lawyers.map(l => (l.id === lawyerData.id ? lawyerData : l));
 
-    saveStoredLawyers(updatedList);
     setLawyers(updatedList);
     setLawyerModalOpen(false);
+    const result = await saveStoredLawyers(updatedList);
+    showSaveFeedback(
+      result,
+      isAdd
+        ? `Advogado "${lawyerData.name}" adicionado com sucesso!`
+        : `Advogado "${lawyerData.name}" atualizado com sucesso!`
+    );
   };
 
   const handleDeleteLawyerConfirm = (id, name) => {
@@ -288,7 +307,7 @@ export default function Admin({ onNavigateToSite }) {
     setAreaModalOpen(true);
   };
 
-  const handleSaveArea = (e) => {
+  const handleSaveArea = async (e) => {
     e.preventDefault();
     if (!editingArea.label.trim() || !editingArea.title.trim()) {
       showToast('Nome e título da área são obrigatórios.', 'error');
@@ -307,18 +326,20 @@ export default function Admin({ onNavigateToSite }) {
       paragraphs: paragraphsArray.length > 0 ? paragraphsArray : ['Informações jurídicas especializadas.']
     };
 
-    let updatedList;
-    if (areaModalMode === 'add') {
-      updatedList = [...areas, areaData];
-      showToast(`Área "${areaData.title}" adicionada com sucesso!`);
-    } else {
-      updatedList = areas.map(a => (a.id === areaData.id ? areaData : a));
-      showToast(`Área "${areaData.title}" atualizada com sucesso!`);
-    }
+    const isAdd = areaModalMode === 'add';
+    const updatedList = isAdd
+      ? [...areas, areaData]
+      : areas.map(a => (a.id === areaData.id ? areaData : a));
 
-    saveStoredAreas(updatedList);
     setAreas(updatedList);
     setAreaModalOpen(false);
+    const result = await saveStoredAreas(updatedList);
+    showSaveFeedback(
+      result,
+      isAdd
+        ? `Área "${areaData.title}" adicionada com sucesso!`
+        : `Área "${areaData.title}" atualizada com sucesso!`
+    );
   };
 
   const handleDeleteAreaConfirm = (id, name) => {
@@ -378,7 +399,7 @@ export default function Admin({ onNavigateToSite }) {
     setArticleModalOpen(true);
   };
 
-  const handleSaveArticle = (e) => {
+  const handleSaveArticle = async (e) => {
     e.preventDefault();
     if (!editingArticle.title.trim()) {
       showToast('O título do artigo é obrigatório.', 'error');
@@ -401,18 +422,20 @@ export default function Admin({ onNavigateToSite }) {
       paragraphs: paragraphsArray.length > 0 ? paragraphsArray : [editingArticle.desc || 'Artigo jurídico em elaboração.']
     };
 
-    let updatedList;
-    if (articleModalMode === 'add') {
-      updatedList = [articleData, ...articles];
-      showToast(`Artigo "${articleData.title}" publicado com sucesso!`);
-    } else {
-      updatedList = articles.map(a => (a.id === articleData.id ? articleData : a));
-      showToast(`Artigo "${articleData.title}" atualizado com sucesso!`);
-    }
+    const isAdd = articleModalMode === 'add';
+    const updatedList = isAdd
+      ? [articleData, ...articles]
+      : articles.map(a => (a.id === articleData.id ? articleData : a));
 
-    saveStoredArticles(updatedList);
     setArticles(updatedList);
     setArticleModalOpen(false);
+    const result = await saveStoredArticles(updatedList);
+    showSaveFeedback(
+      result,
+      isAdd
+        ? `Artigo "${articleData.title}" publicado com sucesso!`
+        : `Artigo "${articleData.title}" atualizado com sucesso!`
+    );
   };
 
   const handleDeleteArticleConfirm = (id, name) => {
@@ -425,10 +448,10 @@ export default function Admin({ onNavigateToSite }) {
   };
 
   // --- CONTACT SAVE ---
-  const handleSaveContact = (e) => {
+  const handleSaveContact = async (e) => {
     e.preventDefault();
-    saveStoredContact(contact);
-    showToast('Informações de contato e atendimento atualizadas com sucesso!');
+    const result = await saveStoredContact(contact);
+    showSaveFeedback(result, 'Informações de contato e atendimento atualizadas com sucesso!');
   };
 
   const handleContactChange = (field, value) => {
@@ -439,31 +462,33 @@ export default function Admin({ onNavigateToSite }) {
   };
 
   // Execute Delete
-  const handleExecuteDelete = () => {
-    if (deleteConfirm.type === 'lawyer') {
-      const updated = lawyers.filter(l => l.id !== deleteConfirm.id);
-      saveStoredLawyers(updated);
-      setLawyers(updated);
-      showToast(`Advogado "${deleteConfirm.name}" excluído.`);
-    } else if (deleteConfirm.type === 'area') {
-      const updated = areas.filter(a => a.id !== deleteConfirm.id);
-      saveStoredAreas(updated);
-      setAreas(updated);
-      showToast(`Área "${deleteConfirm.name}" excluída.`);
-    } else if (deleteConfirm.type === 'article') {
-      const updated = articles.filter(a => a.id !== deleteConfirm.id);
-      saveStoredArticles(updated);
-      setArticles(updated);
-      showToast(`Artigo "${deleteConfirm.name}" excluído.`);
-    }
+  const handleExecuteDelete = async () => {
+    const { type, id, name } = deleteConfirm;
     setDeleteConfirm({ open: false, type: '', id: '', name: '' });
+
+    if (type === 'lawyer') {
+      const updated = lawyers.filter(l => l.id !== id);
+      setLawyers(updated);
+      const result = await saveStoredLawyers(updated);
+      showSaveFeedback(result, `Advogado "${name}" excluído.`);
+    } else if (type === 'area') {
+      const updated = areas.filter(a => a.id !== id);
+      setAreas(updated);
+      const result = await saveStoredAreas(updated);
+      showSaveFeedback(result, `Área "${name}" excluída.`);
+    } else if (type === 'article') {
+      const updated = articles.filter(a => a.id !== id);
+      setArticles(updated);
+      const result = await saveStoredArticles(updated);
+      showSaveFeedback(result, `Artigo "${name}" excluído.`);
+    }
   };
 
-  const handleResetDefaults = () => {
+  const handleResetDefaults = async () => {
     if (window.confirm('Tem certeza que deseja restaurar o conteúdo original padrão do site (Equipe, Áreas, Artigos e Contato)? Todas as alterações manuais serão resetadas.')) {
-      resetCmsDefaults();
+      const result = await resetCmsDefaults();
       loadData();
-      showToast('Conteúdo do site restaurado para o padrão com sucesso!');
+      showSaveFeedback(result, 'Conteúdo do site restaurado para o padrão com sucesso!');
     }
   };
 
@@ -512,7 +537,15 @@ export default function Admin({ onNavigateToSite }) {
       {/* Toast */}
       {toast.show && (
         <div className={`admin-toast ${toast.type} animate-fade`}>
-          <span>{toast.type === 'success' ? '✅' : toast.type === 'warning' ? '⚠️' : '❌'}</span>
+          <span>
+            {toast.type === 'success'
+              ? '✅'
+              : toast.type === 'warning'
+              ? '⚠️'
+              : toast.type === 'info'
+              ? 'ℹ️'
+              : '❌'}
+          </span>
           <span>{toast.message}</span>
         </div>
       )}
@@ -597,33 +630,89 @@ export default function Admin({ onNavigateToSite }) {
           <div className="admin-sidebar-footer">
             <div className="storage-status" style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <span className="status-dot" style={{ background: isFirebaseConfigured ? '#10b981' : '#f59e0b' }}></span>
+                <span
+                  className="status-dot"
+                  style={{
+                    background: !isFirebaseConfigured
+                      ? '#f59e0b'
+                      : firebaseError
+                      ? '#ef4444'
+                      : '#10b981'
+                  }}
+                ></span>
                 <span style={{ fontSize: '0.8rem', fontWeight: '600' }}>
-                  {isFirebaseConfigured ? `Firebase Cloud (${CURRENT_SITE_ID})` : 'Modo Local / Cache'}
+                  {!isFirebaseConfigured
+                    ? 'Modo Local / Cache'
+                    : firebaseError
+                    ? 'Erro no Firebase'
+                    : `Firebase Cloud (${CURRENT_SITE_ID})`}
                 </span>
               </div>
+              {firebaseError && (
+                <div style={{ fontSize: '0.7rem', color: '#f87171', lineHeight: 1.3 }}>
+                  {firebaseError}
+                </div>
+              )}
               {isFirebaseConfigured && (
-                <button 
-                  onClick={async () => {
-                    showToast('Sincronizando com Firebase...', 'info');
-                    await syncFromFirebase();
-                    loadData();
-                    showToast('Dados sincronizados com o Firebase!');
-                  }}
-                  style={{
-                    background: 'none',
-                    border: '1px solid rgba(255,255,255,0.2)',
-                    color: '#e2e8f0',
-                    fontSize: '0.72rem',
-                    padding: '3px 8px',
-                    borderRadius: '4px',
-                    cursor: 'pointer',
-                    marginTop: '4px',
-                    textAlign: 'center'
-                  }}
-                >
-                  🔄 Sincronizar Nuvem
-                </button>
+                <>
+                  <button 
+                    onClick={async () => {
+                      showToast('Buscando dados do Firebase...', 'info');
+                      const res = await syncFromFirebase();
+                      if (!res.ok) {
+                        setFirebaseError(res.error);
+                        showToast(`Erro ao sincronizar com o Firebase: ${res.error}`, 'error');
+                        return;
+                      }
+                      setFirebaseError(null);
+                      loadData();
+                      if (res.updatedSections?.length > 0) {
+                        showToast('Dados sincronizados com o Firebase!');
+                      } else {
+                        showToast('Conectado ao Firebase (nenhuma seção salva na nuvem ainda).', 'info');
+                      }
+                    }}
+                    style={{
+                      background: 'none',
+                      border: '1px solid rgba(255,255,255,0.2)',
+                      color: '#e2e8f0',
+                      fontSize: '0.72rem',
+                      padding: '3px 8px',
+                      borderRadius: '4px',
+                      cursor: 'pointer',
+                      marginTop: '4px',
+                      textAlign: 'center'
+                    }}
+                  >
+                    🔄 Sincronizar Nuvem
+                  </button>
+                  <button
+                    onClick={async () => {
+                      showToast('Enviando todas as seções para o Firebase...', 'info');
+                      const res = await pushAllToFirebase();
+                      if (!res.ok) {
+                        setFirebaseError(res.error);
+                        showToast(`Falha ao enviar para o Firebase: ${res.error}`, 'error');
+                        return;
+                      }
+                      setFirebaseError(null);
+                      showToast('Todas as 4 seções foram salvas no Firebase!');
+                    }}
+                    style={{
+                      background: 'none',
+                      border: '1px solid rgba(16,185,129,0.4)',
+                      color: '#6ee7b7',
+                      fontSize: '0.72rem',
+                      padding: '3px 8px',
+                      borderRadius: '4px',
+                      cursor: 'pointer',
+                      marginTop: '2px',
+                      textAlign: 'center'
+                    }}
+                  >
+                    ☁️ Enviar Tudo p/ Nuvem
+                  </button>
+                </>
               )}
             </div>
             <div className="admin-version">CMS v1.5 Multi-tenant • Firebase Always-on</div>

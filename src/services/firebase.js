@@ -25,11 +25,28 @@ const app = isFirebaseConfigured
 export const db = app ? getFirestore(app) : null;
 export const storage = app ? getStorage(app) : null;
 
+export function formatFirebaseError(err) {
+  const code = err?.code || '';
+  if (code === 'permission-denied' || /insufficient permissions/i.test(err?.message || '')) {
+    return 'Permissão negada no Firestore. Verifique as Regras de Segurança no Firebase Console.';
+  }
+  if (code === 'unavailable') {
+    return 'Não foi possível conectar ao Firebase. Verifique sua internet.';
+  }
+  if (code === 'unauthenticated') {
+    return 'Autenticação necessária para acessar o Firebase.';
+  }
+  return err?.message || 'Erro desconhecido ao comunicar com o Firebase.';
+}
+
 /**
  * Fetch all CMS sections for the given site from Firestore
  */
-export async function fetchSiteContentFromFirebase(siteId = CURRENT_SITE_ID) {
-  if (!db) return null;
+export async function fetchSiteContentFromFirebase(siteId = CURRENT_SITE_ID, { throwOnError = false } = {}) {
+  if (!db) {
+    if (throwOnError) throw new Error('Firebase não configurado.');
+    return null;
+  }
   try {
     const sections = ['lawyers', 'areas', 'articles', 'contact'];
     const contentMap = {};
@@ -45,6 +62,7 @@ export async function fetchSiteContentFromFirebase(siteId = CURRENT_SITE_ID) {
     return Object.keys(contentMap).length > 0 ? contentMap : null;
   } catch (err) {
     console.warn('[Firebase] Erro ao buscar dados remotos:', err);
+    if (throwOnError) throw err;
     return null;
   }
 }
@@ -53,7 +71,9 @@ export async function fetchSiteContentFromFirebase(siteId = CURRENT_SITE_ID) {
  * Save a specific section for the site in Firestore
  */
 export async function saveSiteContentToFirebase(section, data, siteId = CURRENT_SITE_ID) {
-  if (!db) return false;
+  if (!db) {
+    return { ok: false, error: 'Firebase não configurado.' };
+  }
   try {
     const docRef = doc(db, 'site_contents', `${siteId}_${section}`);
     await setDoc(
@@ -66,10 +86,10 @@ export async function saveSiteContentToFirebase(section, data, siteId = CURRENT_
       },
       { merge: true }
     );
-    return true;
+    return { ok: true };
   } catch (err) {
     console.error(`[Firebase] Erro ao salvar secao ${section}:`, err);
-    return false;
+    return { ok: false, error: formatFirebaseError(err), code: err?.code };
   }
 }
 

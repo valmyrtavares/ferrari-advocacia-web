@@ -231,6 +231,7 @@ const STORAGE_KEY_CONTACT = 'ef_cms_contact_v1';
 import { 
   saveSiteContentToFirebase, 
   fetchSiteContentFromFirebase, 
+  formatFirebaseError,
   isFirebaseConfigured,
   CURRENT_SITE_ID
 } from '../services/firebase';
@@ -239,30 +240,73 @@ import {
 let isSyncingWithCloud = false;
 
 export async function syncFromFirebase() {
-  if (!isFirebaseConfigured || isSyncingWithCloud) return;
+  if (!isFirebaseConfigured) {
+    return { ok: false, error: 'Firebase não configurado.' };
+  }
+  if (isSyncingWithCloud) {
+    return { ok: false, error: 'Sincronização já em andamento.' };
+  }
   isSyncingWithCloud = true;
   try {
-    const cloudData = await fetchSiteContentFromFirebase(CURRENT_SITE_ID);
+    const cloudData = await fetchSiteContentFromFirebase(CURRENT_SITE_ID, { throwOnError: true });
+    const updatedSections = [];
     if (cloudData) {
       if (cloudData.lawyers) {
         localStorage.setItem(STORAGE_KEY_LAWYERS, JSON.stringify(cloudData.lawyers));
+        updatedSections.push('lawyers');
       }
       if (cloudData.areas) {
         localStorage.setItem(STORAGE_KEY_AREAS, JSON.stringify(cloudData.areas));
+        updatedSections.push('areas');
       }
       if (cloudData.articles) {
         localStorage.setItem(STORAGE_KEY_ARTICLES, JSON.stringify(cloudData.articles));
+        updatedSections.push('articles');
       }
       if (cloudData.contact) {
         localStorage.setItem(STORAGE_KEY_CONTACT, JSON.stringify(cloudData.contact));
+        updatedSections.push('contact');
       }
       window.dispatchEvent(new Event('cms_data_updated'));
     }
+    return { ok: true, updatedSections };
   } catch (err) {
     console.warn('[CMS] Erro ao sincronizar dados remotos do Firebase:', err);
+    return { ok: false, error: formatFirebaseError(err) };
   } finally {
     isSyncingWithCloud = false;
   }
+}
+
+export async function pushAllToFirebase() {
+  if (!isFirebaseConfigured) {
+    return { ok: false, error: 'Firebase não configurado.' };
+  }
+
+  const sections = [
+    ['lawyers', getStoredLawyers()],
+    ['areas', getStoredAreas()],
+    ['articles', getStoredArticles()],
+    ['contact', getStoredContact()]
+  ];
+
+  const results = await Promise.all(
+    sections.map(async ([name, data]) => {
+      const res = await saveSiteContentToFirebase(name, data);
+      return { name, ...res };
+    })
+  );
+
+  const failed = results.filter(r => !r.ok);
+  if (failed.length > 0) {
+    return {
+      ok: false,
+      failedSections: failed.map(f => f.name),
+      error: failed[0].error || 'Erro ao enviar dados para o Firebase.'
+    };
+  }
+
+  return { ok: true, failedSections: [] };
 }
 
 // Auto-run initial sync in browser
@@ -284,15 +328,18 @@ export function getStoredLawyers() {
   }
 }
 
-export function saveStoredLawyers(lawyers) {
+export async function saveStoredLawyers(lawyers) {
   try {
     localStorage.setItem(STORAGE_KEY_LAWYERS, JSON.stringify(lawyers));
     window.dispatchEvent(new Event('cms_data_updated'));
     if (isFirebaseConfigured) {
-      saveSiteContentToFirebase('lawyers', lawyers);
+      const res = await saveSiteContentToFirebase('lawyers', lawyers);
+      return { localSaved: true, cloudSynced: res.ok, error: res.error };
     }
+    return { localSaved: true, cloudSynced: false, localOnly: true };
   } catch (e) {
     console.error('Error saving lawyers:', e);
+    return { localSaved: false, cloudSynced: false, error: e?.message || 'Erro ao salvar advogados.' };
   }
 }
 
@@ -310,15 +357,18 @@ export function getStoredAreas() {
   }
 }
 
-export function saveStoredAreas(areas) {
+export async function saveStoredAreas(areas) {
   try {
     localStorage.setItem(STORAGE_KEY_AREAS, JSON.stringify(areas));
     window.dispatchEvent(new Event('cms_data_updated'));
     if (isFirebaseConfigured) {
-      saveSiteContentToFirebase('areas', areas);
+      const res = await saveSiteContentToFirebase('areas', areas);
+      return { localSaved: true, cloudSynced: res.ok, error: res.error };
     }
+    return { localSaved: true, cloudSynced: false, localOnly: true };
   } catch (e) {
     console.error('Error saving areas:', e);
+    return { localSaved: false, cloudSynced: false, error: e?.message || 'Erro ao salvar áreas.' };
   }
 }
 
@@ -336,15 +386,18 @@ export function getStoredArticles() {
   }
 }
 
-export function saveStoredArticles(articles) {
+export async function saveStoredArticles(articles) {
   try {
     localStorage.setItem(STORAGE_KEY_ARTICLES, JSON.stringify(articles));
     window.dispatchEvent(new Event('cms_data_updated'));
     if (isFirebaseConfigured) {
-      saveSiteContentToFirebase('articles', articles);
+      const res = await saveSiteContentToFirebase('articles', articles);
+      return { localSaved: true, cloudSynced: res.ok, error: res.error };
     }
+    return { localSaved: true, cloudSynced: false, localOnly: true };
   } catch (e) {
     console.error('Error saving articles:', e);
+    return { localSaved: false, cloudSynced: false, error: e?.message || 'Erro ao salvar artigos.' };
   }
 }
 
@@ -362,30 +415,41 @@ export function getStoredContact() {
   }
 }
 
-export function saveStoredContact(contact) {
+export async function saveStoredContact(contact) {
   try {
     localStorage.setItem(STORAGE_KEY_CONTACT, JSON.stringify(contact));
     window.dispatchEvent(new Event('cms_data_updated'));
     if (isFirebaseConfigured) {
-      saveSiteContentToFirebase('contact', contact);
+      const res = await saveSiteContentToFirebase('contact', contact);
+      return { localSaved: true, cloudSynced: res.ok, error: res.error };
     }
+    return { localSaved: true, cloudSynced: false, localOnly: true };
   } catch (e) {
     console.error('Error saving contact:', e);
+    return { localSaved: false, cloudSynced: false, error: e?.message || 'Erro ao salvar contato.' };
   }
 }
 
-export function resetCmsDefaults() {
+export async function resetCmsDefaults() {
   localStorage.setItem(STORAGE_KEY_LAWYERS, JSON.stringify(INITIAL_LAWYERS));
   localStorage.setItem(STORAGE_KEY_AREAS, JSON.stringify(INITIAL_AREAS));
   localStorage.setItem(STORAGE_KEY_ARTICLES, JSON.stringify(INITIAL_ARTICLES));
   localStorage.setItem(STORAGE_KEY_CONTACT, JSON.stringify(INITIAL_CONTACT));
   window.dispatchEvent(new Event('cms_data_updated'));
   if (isFirebaseConfigured) {
-    saveSiteContentToFirebase('lawyers', INITIAL_LAWYERS);
-    saveSiteContentToFirebase('areas', INITIAL_AREAS);
-    saveSiteContentToFirebase('articles', INITIAL_ARTICLES);
-    saveSiteContentToFirebase('contact', INITIAL_CONTACT);
+    const results = await Promise.all([
+      saveSiteContentToFirebase('lawyers', INITIAL_LAWYERS),
+      saveSiteContentToFirebase('areas', INITIAL_AREAS),
+      saveSiteContentToFirebase('articles', INITIAL_ARTICLES),
+      saveSiteContentToFirebase('contact', INITIAL_CONTACT)
+    ]);
+    const failed = results.find(r => !r.ok);
+    if (failed) {
+      return { localSaved: true, cloudSynced: false, error: failed.error };
+    }
+    return { localSaved: true, cloudSynced: true };
   }
+  return { localSaved: true, cloudSynced: false, localOnly: true };
 }
 
 export function getEmbedVideoUrl(url) {
